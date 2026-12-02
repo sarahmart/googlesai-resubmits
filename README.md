@@ -75,7 +75,7 @@ Roughly 10-15 minutes on a standard laptop.
 
 What to look for:
 - The fan should continue the observed trend (median should not collapse to zero). 
-- The latest observed point is drawn as an open circle because it is provisional. Apparent sharp drops are usually incomplete reporting.
+- The latest observed point is drawn as an open circle because it is provisional. Apparent sharp drops are usually incomplete reporting. The latest observed date printed at the top of the plot should be LAST Saturday (the last reporting week), and the first horizon (horizon 0) should be the UPCOMING Saturday.
 - Intervals should widen with horizon.
 - The dashed line is the previous season's peak for that jurisdiction, for scale; `↑ n` means that peak is above the panel.
 
