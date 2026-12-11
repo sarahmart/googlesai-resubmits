@@ -1,0 +1,11 @@
+{
+  "resource": "https://data.cdc.gov/resource/mpgq-jmmr.csv",
+  "name": "Weekly Hospital Respiratory Data (HRD) Metrics by Jurisdiction, National Healthcare Safety Network (NHSN) (Preliminary)",
+  "rows_updated_at": "2026-12-09T16:06:49+00:00",
+  "fetched_at": "2026-12-11T12:48:04.063576+00:00",
+  "pathogen": "flu",
+  "rows": 16796,
+  "jurisdictions": 52,
+  "first_week": "2020-10-03",
+  "last_week": "2026-12-05"
+}
