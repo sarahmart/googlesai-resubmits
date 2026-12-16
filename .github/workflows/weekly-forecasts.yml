@@ -1,0 +1,137 @@
+name: Weekly forecasts
+
+on:
+  schedule:
+    - cron: '15 13 * * 3'
+      timezone: America/New_York
+  workflow_dispatch:
+    inputs:
+      preview_only:
+        description: Generate review files only (skip fork branches and the review issue)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-forecasts-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Check the NHSN reporting week
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reference_date: ${{ steps.week.outputs.reference_date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install release check requirements
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -c requirements.txt pandas requests PyYAML
+      - name: Determine the reference Saturday
+        id: week
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')
+          ref=$(.venv/bin/python -m pipeline.weekly_review date "$created")
+          echo "reference_date=$ref" >> "$GITHUB_OUTPUT"
+      - name: Wait for the previous Saturday's NHSN release
+        env:
+          REFERENCE_DATE: ${{ steps.week.outputs.reference_date }}
+        run: .venv/bin/python -m pipeline.weekly_review wait "$REFERENCE_DATE"
+
+  flu:
+    needs: release
+    uses: ./.github/workflows/prepare-forecast.yml
+    with:
+      pathogen: flu
+      reference_date: ${{ needs.release.outputs.reference_date }}
+      preview_only: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_only }}
+    secrets:
+      FORECAST_FORK_TOKEN: ${{ secrets.FORECAST_FORK_TOKEN }}
+
+  rsv:
+    needs: release
+    uses: ./.github/workflows/prepare-forecast.yml
+    with:
+      pathogen: rsv
+      reference_date: ${{ needs.release.outputs.reference_date }}
+      preview_only: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_only }}
+    secrets:
+      FORECAST_FORK_TOKEN: ${{ secrets.FORECAST_FORK_TOKEN }}
+
+  review:
+    name: Weekly review
+    needs: [release, flu, rsv]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Summarise results and notify the reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER: ${{ vars.FORECAST_OWNER || github.repository_owner }}
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_only }}
+          REFERENCE_DATE: ${{ needs.release.outputs.reference_date }}
+          RELEASE_STATUS: ${{ needs.release.result }}
+          FLU_STATUS: ${{ needs.flu.result }}
+          FLU_ARTIFACT: ${{ needs.flu.outputs.artifact }}
+          FLU_LINK: ${{ needs.flu.outputs.submission }}
+          RSV_STATUS: ${{ needs.rsv.result }}
+          RSV_ARTIFACT: ${{ needs.rsv.outputs.artifact }}
+          RSV_LINK: ${{ needs.rsv.outputs.submission }}
+        shell: bash
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          title="Forecast review for ${REFERENCE_DATE:-run $GITHUB_RUN_NUMBER}"
+          body="$RUNNER_TEMP/review.md"
+          report() {
+            local hub=$1 status=$2 artifact=$3 link=$4
+            printf '### %s\n\n' "$hub"
+            if [[ -n "$artifact" ]]; then
+              printf '[Download the plot, CSV and provenance](%s)\n\n' "$artifact"
+            fi
+            if [[ "$status" != success ]]; then
+              printf 'Preparation %s. [Inspect the run](%s) before submitting.\n\n' "$status" "$run_url"
+            elif [[ "$PREVIEW" == true ]]; then
+              printf 'Preview ready.\n\n'
+            else
+              printf '%s\n\n' "${link:?Missing verified submission link}"
+            fi
+          }
+          {
+            printf '@%s · %s\n\n' "$REVIEWER" "$title"
+            if [[ "$RELEASE_STATUS" != success ]]; then
+              printf 'The NHSN release check %s. [Inspect the run](%s) and retry when the data is available.\n' "$RELEASE_STATUS" "$run_url"
+            else
+              printf 'Review each plot before opening its hub pull request. The submission deadline is Wednesday at 23:00 Eastern.\n\n'
+              report FluSight "$FLU_STATUS" "$FLU_ARTIFACT" "$FLU_LINK"
+              report RSVHub "$RSV_STATUS" "$RSV_ARTIFACT" "$RSV_LINK"
+            fi
+            printf '\n[Workflow run and logs](%s) · Attempt %s\n' "$run_url" "$GITHUB_RUN_ATTEMPT"
+          } > "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PREVIEW" == true ]]; then exit 0; fi
+          # Keep one review issue per week, including when a failed job is rerun.
+          number=$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/issues" \
+            -f state=all -f 'creator=github-actions[bot]' -F per_page=100 |
+            jq -sr --arg title "$title" '[.[][] | select(.title == $title and .pull_request == null)][0].number // empty')
+          if [[ -n "$number" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F "body=@$body" --silent
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+          fi

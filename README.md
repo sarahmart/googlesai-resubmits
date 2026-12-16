@@ -43,7 +43,24 @@ python3 -m venv .venv
 
 `patch_models.py` regenerates `models/patched/` and must be re-run after any change to the patcher or to `pipeline/epi_runtime.py`. 
 
-## Weekly run
+## Automated weekly run
+
+GitHub Actions starts both forecasts on **Wednesdays at 13:15 New York time**.
+The flu phase comes from `config/flu.yaml`.
+
+### One-time setup
+
+1. Use existing GitHub forks of `cdcepi/FluSight-forecast-hub` and `CDCgov/rsv-forecast-hub`, keeping the original repo names.
+2. Create a fine-grained personal access token for the two fork repos. Grant **Contents → Read and write**. In the **pipeline repository**, save it under **Settings → Secrets and variables → Actions → New repository secret** as `FORECAST_FORK_TOKEN`.
+
+### Weekly approval
+
+The workflow waits for NHSN observations through the Saturday **before** the reference date. It checks every 15 minutes for up to three hours. Flu and RSV then run independently.
+
+1. For each forecast, download the review bundle and open the PNG. The bundle also contains the validated CSV and its NHSN provenance.
+2. If the plot looks right, follow **Review and create pull request** for that hub.
+
+## Manual weekly run
 
 Deadline is **23:00 ET on the Wednesday before the reference date** for both hubs. The NHSN release lands that same Wednesday, usually around midday ET. The reference date is always the **upcoming Saturday**.
 
@@ -81,7 +98,7 @@ What to look for:
 
 ### Submitting
 
-Currently, manual submission to the hubs is required by pull request. See actual hubs for additional details.
+For a local run, add the current week's CSV directly under `model-output/<model_id>/` to the relevant fork. Open a pull request against the hub's `main`.
 
 ## Component selection
 

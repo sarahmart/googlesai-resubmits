@@ -1,0 +1,75 @@
+name: Prepare one forecast
+
+on:
+  workflow_call:
+    inputs:
+      pathogen:
+        required: true
+        type: string
+      reference_date:
+        required: true
+        type: string
+      preview_only:
+        required: true
+        type: boolean
+    secrets:
+      FORECAST_FORK_TOKEN:
+        required: false
+    outputs:
+      artifact:
+        description: Download the plot, CSV and data provenance
+        value: ${{ jobs.prepare.outputs.artifact }}
+      submission:
+        description: Verified hub comparison or previously submitted file
+        value: ${{ jobs.prepare.outputs.submission }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-url }}
+      submission: ${{ steps.stage.outputs.submission }}
+    env:
+      PATHOGEN: ${{ inputs.pathogen }}
+      REFERENCE_DATE: ${{ inputs.reference_date }}
+      PYTHONUNBUFFERED: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install forecast requirements and patch the models
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python pipeline/patch_models.py
+      - name: Generate and validate the forecast
+        run: |
+          .venv/bin/python run_week.py --pathogen "$PATHOGEN" --reference_date "$REFERENCE_DATE" --jobs 2
+          .venv/bin/python -m pipeline.weekly_review collect "$PATHOGEN" "$REFERENCE_DATE" "$RUNNER_TEMP/review"
+      - name: Save files for review
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.pathogen }}-${{ inputs.reference_date }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Prepare the single-file branch on the fork
+        if: ${{ !inputs.preview_only }}
+        id: stage
+        env:
+          FORECAST_FORK_TOKEN: ${{ secrets.FORECAST_FORK_TOKEN }}
+          FORK_OWNER: ${{ vars.FORECAST_OWNER || github.repository_owner }}
+        run: |
+          link=$(.venv/bin/python -m pipeline.stage_submission "$PATHOGEN" "$REFERENCE_DATE" "$RUNNER_TEMP/review" "$FORK_OWNER")
+          echo "submission=$link" >> "$GITHUB_OUTPUT"
