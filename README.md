@@ -2,12 +2,12 @@
 
 An external rebuild of the weekly pipeline behind the `Google_SAI` influenza and
 RSV ensemble submissions to CDC's [FluSight](https://github.com/cdcepi/FluSight-forecast-hub)
-and [RSVHub](https://github.com/CDCgov/rsv-forecast-hub), reproducing Martinson
+and [RSVHub](https://github.com/CDCgov/rsv-forecast-hub), reproducing models from Martinson
 et al. (2026), [arXiv:2605.16238](https://arxiv.org/abs/2605.16238).
 
-Built from public sources only. The published GoogleHub archive supplies the forecasting models.
+Built from public sources only. The published [GoogleHub archive](https://github.com/google-research/google-research/tree/master/epi_forecasts) supplies the forecasting models.
 
-COVIDHub is out of scope: `Google_SAI-Ensemble` is still submitting and is
+COVIDHub is out of scope: `Google_SAI-Ensemble` is still actively submitting and is
 not included here.
 
 ## Status
@@ -45,19 +45,14 @@ python3 -m venv .venv
 
 ## Automated weekly run
 
-GitHub Actions starts both forecasts on **Wednesdays at 13:15 New York time**.
+GitHub Actions starts both forecasts on **Wednesdays at 13:15 ET**.
 The flu phase comes from `config/flu.yaml`.
-
-### One-time setup
-
-1. Use existing GitHub forks of `cdcepi/FluSight-forecast-hub` and `CDCgov/rsv-forecast-hub`, keeping the original repo names.
-2. Create a fine-grained personal access token for the two fork repos. Grant **Contents → Read and write**. In the **pipeline repository**, save it under **Settings → Secrets and variables → Actions → New repository secret** as `FORECAST_FORK_TOKEN`.
 
 ### Weekly approval
 
 The workflow waits for NHSN observations through the Saturday **before** the reference date. It checks every 15 minutes for up to three hours. Flu and RSV then run independently.
 
-1. For each forecast, download the review bundle and open the PNG. The bundle also contains the validated CSV and its NHSN provenance.
+1. For each forecast, download the artefact .zip and check the plots (.png file). This also contains the .csv with forecasts.
 2. If the plot looks right, follow **Review and create pull request** for that hub.
 
 ## Manual weekly run
