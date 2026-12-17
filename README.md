@@ -83,7 +83,7 @@ Roughly 10-15 minutes on a standard laptop.
 
 ### Reviewing the check plot
 
-`plot_forecasts.py` draws one panel per jurisdiction: the observed series since August, the ensemble median, and the 50% and 95% intervals. **Look at it before pushing to the CDC hubs.** 
+`plot_forecasts.py` draws one panel per jurisdiction. The dark grey line shows admissions 52 weeks earlier, aligned by Saturday through the final forecast week. The black points show this season’s observations since August. The connected blue points show the weekly forecast medians, with 50% and 95% intervals. **Look at it before pushing to the CDC hubs.**
 
 What to look for:
 - The fan should continue the observed trend (median should not collapse to zero). 

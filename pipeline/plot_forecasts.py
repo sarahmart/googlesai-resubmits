@@ -29,12 +29,13 @@ PATHOGEN_LABEL = {'flu': 'influenza', 'rsv': 'RSV'}
 MODEL_ID = {'flu': 'Google_SAI-FluEns', 'rsv': 'Google_SAI-RSVEns'}
 FOCAL = '#1b6ca8'
 GREY = '#7a7a7a'
+PREVIOUS_SEASON = '#606060'
 # The quantiles drawn: median, 50% interval, 95% interval.
 Q = (0.025, 0.25, 0.5, 0.75, 0.975)
 
 
 def load(pathogen, input_dir, submission, season_start):
-  """Observed series since `season_start`, the fan, and last season's peaks."""
+  """Load current and prior observations, the forecast fan and seasonal peaks."""
   target = TARGET_COLUMN[pathogen]
   obs = pd.read_csv(pathlib.Path(input_dir) / 'dataset.csv')
   obs['date'] = pd.to_datetime(obs.target_end_date)
@@ -48,19 +49,26 @@ def load(pathogen, input_dir, submission, season_start):
   if missing:
     raise ValueError(f'submission has locations absent from dataset.csv: {missing}')
 
-  start = pd.Timestamp(season_start)
-  prior = obs[(obs.date >= start - pd.DateOffset(years=1)) & (obs.date < start)]
-  peaks = prior.groupby('location')['value'].max().to_dict()
-  names = obs.drop_duplicates('location').set_index('location')['location_name'].to_dict()
-
   fan = (fc[fc.output_type_id.isin(Q)]
          .pivot_table(index=['loc', 'date'], columns='output_type_id',
                       values='value')
          .reset_index())
-  return obs[obs.date >= start], fan, peaks, names
+  start = pd.Timestamp(season_start)
+  # The dashed peak uses the entire prior season.
+  prior = obs[(obs.date >= start - pd.DateOffset(years=1)) & (obs.date < start)]
+  peaks = prior.groupby('location')['value'].max().to_dict()
+  # Compare Saturday with Saturday, including across leap years.
+  lag = pd.Timedelta(weeks=52)
+  last_forecast_week = fan.groupby('loc')['date'].max()
+  window = obs.date.between(start - lag, obs.location.map(last_forecast_week) - lag)
+  previous = obs.loc[window, ['location', 'date', 'value']].copy()
+  previous['date'] += lag
+  names = obs.drop_duplicates('location').set_index('location')['location_name'].to_dict()
+
+  return obs[obs.date >= start], previous, fan, peaks, names
 
 
-def draw(pathogen, reference_date, obs, fan, peaks, names, out):
+def draw(pathogen, reference_date, obs, previous, fan, peaks, names, out):
   order = sorted(fan['loc'].unique(), key=lambda l: names[l])
   ncol = 8
   nrow = int(np.ceil(len(order) / ncol))
@@ -72,6 +80,7 @@ def draw(pathogen, reference_date, obs, fan, peaks, names, out):
   off_scale = 0
   for ax, loc in zip(axes, order):
     o = obs[obs.location == loc].sort_values('date')
+    previous_obs = previous[previous.location == loc].sort_values('date')
     f = fan[fan['loc'] == loc].sort_values('date')
     if o.empty or f.empty:
       raise ValueError(f'no data to plot for location {loc}')
@@ -85,13 +94,19 @@ def draw(pathogen, reference_date, obs, fan, peaks, names, out):
                     alpha=0.18, lw=0)
     ax.fill_between(dates, series(0.25), series(0.75), color=FOCAL,
                     alpha=0.38, lw=0)
-    ax.plot(dates, series(0.5), color=FOCAL, lw=1.4, zorder=4)
+    ax.plot(previous_obs.date, previous_obs.value, color=PREVIOUS_SEASON,
+            lw=1.0, zorder=2)
+    ax.plot(dates, series(0.5), color=FOCAL, lw=1.4, marker='o', ms=3,
+            markevery=slice(1, None), zorder=4)
     ax.plot(o.date, o.value, color='0.15', lw=1.2, marker='o', ms=2.2, zorder=5)
     # The latest week is provisional and routinely revised upward.
     ax.plot([last.date], [last.value], marker='o', ms=3.6, mfc='white',
             mec='0.15', mew=1.0, ls='none', zorder=6)
 
     top = max(o.value.max(), f[0.975].max()) * 1.10
+    previous_max = previous_obs.value.max()
+    if previous_max > top:
+      top = previous_max * 1.10
     ax.set_ylim(0, top if top > 0 else 1)
     peak = peaks.get(loc)
     if peak and peak > 0:
@@ -117,7 +132,8 @@ def draw(pathogen, reference_date, obs, fan, peaks, names, out):
              label='Reported admissions'),
       Line2D([], [], color='0.15', marker='o', ms=3.6, mfc='white', mew=1.0,
              ls='none', label='Latest week (provisional)'),
-      Line2D([], [], color=FOCAL, lw=1.4, label='Ensemble median'),
+      Line2D([], [], color=PREVIOUS_SEASON, lw=1.0, label='Admissions 52 weeks earlier'),
+      Line2D([], [], color=FOCAL, lw=1.4, marker='o', ms=3, label='Ensemble median'),
       Patch(facecolor=FOCAL, alpha=0.38, label='50% interval'),
       Patch(facecolor=FOCAL, alpha=0.18, label='95% interval'),
       Line2D([], [], color=GREY, lw=0.7, ls=(0, (3, 2)),
@@ -157,10 +173,10 @@ def main():
 
   ref = pd.Timestamp(args.reference_date)
   season_start = args.season_start or f'{ref.year if ref.month >= 8 else ref.year - 1}-08-01'
-  obs, fan, peaks, names = load(args.pathogen, args.input_dir, args.submission,
-                                season_start)
-  n, off = draw(args.pathogen, args.reference_date, obs, fan, peaks, names,
-                args.out)
+  obs, previous, fan, peaks, names = load(args.pathogen, args.input_dir, args.submission,
+                                          season_start)
+  n, off = draw(args.pathogen, args.reference_date, obs, previous, fan, peaks,
+                names, args.out)
   print(f'  wrote {args.out} ({n} panels, {off} with the previous peak off-scale)')
 
 
