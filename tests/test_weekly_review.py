@@ -4,6 +4,7 @@ from datetime import date
 import json
 from pathlib import Path
 import sys
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -13,10 +14,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pipeline import weekly_review
 from pipeline.stage_submission import stage_submission
-from run_week import HUB_PATHS
+import run_week
 
 REFERENCE = date(2026, 12, 5)
 REQUIRED = date(2026, 11, 28)
+
+
+def test_fast_component_is_reported_while_first_is_still_running(monkeypatch, tmp_path):
+  fast_reported = Event()
+
+  def report(message, **kwargs):
+    if 'OK   fast' in message:
+      fast_reported.set()
+
+  def run(argv, **kwargs):
+    model = argv[argv.index('--model') + 1]
+    if model == 'slow':
+      assert fast_reported.wait(timeout=5), 'fast result was held behind slow model'
+      return Mock(returncode=1, stderr='model failed', stdout='')
+    return Mock(returncode=0)
+
+  monkeypatch.setattr(run_week, 'print', report, raising=False)
+  monkeypatch.setattr(run_week.subprocess, 'run', run)
+  monkeypatch.setattr(run_week, 'components', lambda *_: (['slow', 'fast'], 'ascent'))
+  monkeypatch.setattr(sys, 'argv', ['run_week.py', '--pathogen', 'flu', '--reference_date',
+                                    '2026-12-19', '--jobs', '2', '--skip_inputs',
+                                    '--repo_root', str(tmp_path)])
+  with pytest.raises(SystemExit, match=r'1 component\(s\) failed: slow'):
+    run_week.main()
 
 
 @pytest.mark.parametrize(('created_at', 'expected'), [
@@ -76,7 +101,7 @@ def response(body=None, status=200):
 @pytest.fixture(params=['flu', 'rsv'])
 def fork_submission(tmp_path, request):
   pathogen = request.param
-  upstream, model_id = HUB_PATHS[pathogen]
+  upstream, model_id = run_week.HUB_PATHS[pathogen]
   fork = 'reviewer/' + upstream.split('/')[1]
   filename = f'{REFERENCE}-{model_id}.csv'
   (tmp_path / filename).write_bytes(b'test content\n')

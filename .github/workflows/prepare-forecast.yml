@@ -54,6 +54,10 @@ jobs:
           .venv/bin/python pipeline/patch_models.py
       - name: Generate and validate the forecast
         run: |
+          if [ "$PATHOGEN" = flu ]; then
+            export LOKY_MAX_CPU_COUNT=1 OMP_THREAD_LIMIT=1
+            echo "Limiting each flu model to one CPU thread."
+          fi
           .venv/bin/python run_week.py --pathogen "$PATHOGEN" --reference_date "$REFERENCE_DATE" --jobs 2
           .venv/bin/python -m pipeline.weekly_review collect "$PATHOGEN" "$REFERENCE_DATE" "$RUNNER_TEMP/review"
       - name: Save files for review

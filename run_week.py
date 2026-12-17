@@ -103,7 +103,7 @@ def main():
 
   print(f'\n--- run {len(models)} components ({args.jobs} at a time) ---', flush=True)
   outputs.mkdir(parents=True, exist_ok=True)
-  failures, timings = [], {}
+  failures = []
 
   def run_one(model):
     argv = [py, 'pipeline/run_model.py', '--hub', pathogen, '--model', model,
@@ -114,8 +114,9 @@ def main():
     return model, done, time.monotonic() - started
 
   with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-    for model, done, elapsed in pool.map(run_one, models):
-      timings[model] = elapsed
+    futures = [pool.submit(run_one, model) for model in models]
+    for future in concurrent.futures.as_completed(futures):
+      model, done, elapsed = future.result()
       if done.returncode == 0:
         print(f'   OK   {model:<26} {elapsed:6.0f}s', flush=True)
       else:
@@ -124,6 +125,7 @@ def main():
         print(f'   FAIL {model:<26} {elapsed:6.0f}s  {tail[0] if tail else ""}'[:140], flush=True)
 
   if failures:
+    failures.sort(key=models.index)
     raise SystemExit(
         f'\n{len(failures)} component(s) failed: {", ".join(failures)}.\n'
         'Stopping before the ensemble: the configured set is what was chosen,\n'
